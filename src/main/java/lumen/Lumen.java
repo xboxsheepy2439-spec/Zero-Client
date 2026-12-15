@@ -29,7 +29,7 @@ import java.nio.file.Path;
 import java.util.*;
 
 public class Lumen implements ClientModInitializer {
-    public static final String[] COLOR_NAMES = {"White", "Yellow", "Red", "Blue", "Pink", "Cyan", "Purple"};
+    public static final String[] COLOR_NAMES = {"White", "Yellow", "Red", "Blue", "Pink", "Cyan", "Purple", "Rainbow"};
     static final int[] COLORS = {0xFFFFFF, 0xFFE55C, 0xFF3344, 0x4C8DFF, 0xFF7AC8, 0x5CF2FF, 0xA66BFF};
 
     public static class Setting {
@@ -42,7 +42,8 @@ public class Lumen implements ClientModInitializer {
         public int get(int i) { return settings[i].val; }
     }
     static Setting s(String n, int a, int b, int d) { return new Setting(n, a, b, d); }
-    static Setting color(int d) { return s("Color", 0, 6, d); }
+    static Setting color(int d) { return s("Color", 0, 7, d); }
+    static int rgb(int i) { return i == 7 ? java.awt.Color.HSBtoRGB(System.currentTimeMillis() % 4000 / 4000f, 0.65f, 1f) & 0xFFFFFF : COLORS[i]; }
 
     static final Module HALO = new Module("Halo", color(1), s("Radius %", 20, 80, 40), s("Height %", 0, 80, 35));
     static final Module WINGS = new Module("Wings", color(0), s("Size %", 50, 200, 100), s("Flap speed", 0, 10, 4));
@@ -55,7 +56,15 @@ public class Lumen implements ClientModInitializer {
     public static final Module VIEW = new Module("View Model", s("X", -100, 100, 0), s("Y", -100, 100, 0), s("Z", -100, 100, 0));
     static final Module WIND = new Module("Wind Ambience", s("Volume %", 5, 100, 25));
     static final Module KEYS = new Module("Key Sounds", s("Clicky / Clacky / Quiet", 0, 2, 0));
-    static final Module[] ALL = {HALO, WINGS, HAT, JUMP, WALK, BLOCK, HIT, KILL, VIEW, WIND, KEYS};
+    static final Module PLANET = new Module("Planet Sky", s("Planet", 0, 6, 0), s("Size", 8, 60, 28), s("Elevation", 10, 80, 35), s("Direction", 0, 360, 45));
+    static final Module RAIN = new Module("Rain FX", color(3), s("Ripple amount", 1, 4, 2), s("Puddles", 0, 1, 1), s("Even when dry", 0, 1, 0));
+    public static final Module FOG = new Module("Clear Water/Lava");
+    static final Module PLACE = new Module("Place Pop", color(0));
+    public static final Module ASPECT = new Module("Aspect Ratio", s("Ratio x100", 100, 250, 133));
+    static final Module TITLE = new Module("Clean Title Screen", color(5), s("Background", 0, 2, 0));
+    static final Module[] ALL = {HALO, WINGS, HAT, JUMP, WALK, BLOCK, HIT, KILL, VIEW, WIND, KEYS, PLANET, RAIN, FOG, PLACE, ASPECT, TITLE};
+    record Pop(BlockPos pos, long start) {}
+    static final List<Pop> pops = new ArrayList<>();
 
     record Ring(double x, double y, double z, int color, double size, long start, boolean facing) {}
     record Tile(BlockPos pos, long until) {}
@@ -66,7 +75,16 @@ public class Lumen implements ClientModInitializer {
     static LivingEntity target; static long targetUntil, ticks; static boolean grounded = true;
 
     @Override public void onInitializeClient() {
+        TITLE.on = true;
         load();
+        net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((p, w, hand, hr) -> {
+            if (w.isClient() && PLACE.on && p.getStackInHand(hand).getItem() instanceof net.minecraft.item.BlockItem)
+                pops.add(new Pop(hr.getBlockPos().offset(hr.getSide()), ticks));
+            return ActionResult.PASS;
+        });
+        ScreenEvents.AFTER_INIT.register((mc, screen, w, h) -> {
+            if (TITLE.on && screen instanceof net.minecraft.client.gui.screen.TitleScreen) mc.execute(() -> mc.setScreen(new MainMenu()));
+        });
         Visuals.register();
         KeyBinding open = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.lumen.menu", InputUtil.Type.KEYSYM,
                 GLFW.GLFW_KEY_RIGHT_SHIFT, KeyBinding.Category.create(Identifier.of("lumen", "main"))));
@@ -92,7 +110,7 @@ public class Lumen implements ClientModInitializer {
     static void dot(MinecraftClient mc, ParticleEffect p, double x, double y, double z) {
         mc.world.addParticleClient(p, x, y, z, 0, 0, 0);
     }
-    static DustParticleEffect dust(int c, float size) { return new DustParticleEffect(COLORS[c], size); }
+    static DustParticleEffect dust(int c, float size) { return new DustParticleEffect(rgb(c), size); }
     static void circle(MinecraftClient mc, ParticleEffect p, double x, double y, double z, double r, int n, double spin) {
         for (int i = 0; i < n; i++) {
             double a = spin + Math.PI * 2 * i / n;
@@ -107,6 +125,13 @@ public class Lumen implements ClientModInitializer {
         boolean now = p.isOnGround();
         if (JUMP.on && grounded && !now && p.getVelocity().y > 0) rings.add(new Ring(x, y + 0.05, z, JUMP.get(0), JUMP.get(1) / 100.0, ticks, false));
         grounded = now;
+        pops.removeIf(o -> ticks - o.start >= 8);
+        if (RAIN.on && ticks % 2 == 0 && (RAIN.get(3) == 1 || mc.world.getRainGradient(1f) > 0.2f))
+            for (int i = 0; i < RAIN.get(1); i++) {
+                int rx = (int) Math.floor(x + Math.random() * 20 - 10), rz = (int) Math.floor(z + Math.random() * 20 - 10);
+                int ry = mc.world.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING, rx, rz);
+                rings.add(new Ring(rx + Math.random(), ry + 0.03, rz + Math.random(), RAIN.get(0), 0.35, ticks, false));
+            }
         rings.removeIf(r -> ticks - r.start >= 12);
         if (WALK.on && now) {
             BlockPos below = BlockPos.ofFloored(x, y - 0.1, z);
@@ -124,7 +149,8 @@ public class Lumen implements ClientModInitializer {
             ParticleEffect core = white ? ParticleTypes.END_ROD : dust(2, 1.2f);
             if (age % 2 == 0) {
                 for (double h = 0; h < 3; h += 0.2) dot(mc, core, b.x, tip + h, b.z);
-                for (double w = -0.6; w <= 0.6; w += 0.15) dot(mc, core, b.x + w, tip + 2.3, b.z);
+                double dx = p.getX() - b.x, dz = p.getZ() - b.z, len = Math.max(0.001, Math.hypot(dx, dz));
+                for (double w = -0.6; w <= 0.6; w += 0.15) dot(mc, core, b.x - dz / len * w, tip + 2.3, b.z + dx / len * w);
                 if (white) circle(mc, dust(1, 1f), b.x, b.y + 0.1, b.z, 0.5 + age * 0.05, 24, age * 0.1);
             }
             if (age >= 6 && age < 15) {

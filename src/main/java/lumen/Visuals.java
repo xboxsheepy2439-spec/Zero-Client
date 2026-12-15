@@ -24,26 +24,36 @@ final class Visuals {
             out = ctx.consumers().getBuffer(RenderLayers.debugQuads());
             mat = ctx.matrices().peek().getPositionMatrix();
             cam = ctx.worldState().cameraRenderState.pos;
-            draw(mc, mc.getRenderTickCounter().getTickProgress(false));
+            float delta = mc.getRenderTickCounter().getTickProgress(false);
+            glow = false;
+            if (Lumen.PLANET.on) planet();
+            draw(mc, delta);
+            // second, additive pass gives every shape a bloom-like shine
+            out = ctx.consumers().getBuffer(RenderLayers.lightning());
+            glow = true;
+            draw(mc, delta);
         });
     }
 
     private static int argb(int color, double alpha) {
-        return (int) (MathHelper.clamp(alpha, 0, 1) * 255) << 24 | Lumen.COLORS[color];
+        return (int) (MathHelper.clamp(alpha, 0, 1) * 255) << 24 | Lumen.rgb(color);
     }
+    private static boolean glow;
     private static void v(Vec3d p, int c) {
+        if (glow) c = ((c >>> 24) * 2 / 5) << 24 | (c & 0xFFFFFF);
         out.vertex(mat, (float) (p.x - cam.x), (float) (p.y - cam.y), (float) (p.z - cam.z)).color(c);
     }
     private static void quad(Vec3d a, Vec3d b, Vec3d c, Vec3d d, int ab, int cd) {
         v(a, ab); v(b, ab); v(c, cd); v(d, cd);
+        if (glow) { v(d, cd); v(c, cd); v(b, ab); v(a, ab); }
     }
     private static Vec3d polar(Vec3d o, Vec3d u, Vec3d w, double r, double a) {
         return o.add(u.multiply(Math.cos(a) * r)).add(w.multiply(Math.sin(a) * r));
     }
     /** A band between two radii in the plane (u, w), shading from one alpha to the other. */
     private static void band(Vec3d o, Vec3d u, Vec3d w, double r1, double r2, int c1, int c2) {
-        for (int i = 0; i < 64; i++) {
-            double a = TAU * i / 64, b = TAU * (i + 1) / 64;
+        for (int i = 0; (r2 < 0.6 ? 20 : 72); i++) {
+            double n = r2 < 0.6 ? 20 : 72, a = TAU * i / n, b = TAU * (i + 1) / n;
             quad(polar(o, u, w, r1, a), polar(o, u, w, r1, b), polar(o, u, w, r2, b), polar(o, u, w, r2, a), c1, c2);
         }
     }
@@ -81,6 +91,21 @@ final class Visuals {
             Vec3d o = Vec3d.of(t.pos()).add(0, 1.005, 0);
             box(o.add(0.04, 0, 0.04), o.add(0.96, 0.004, 0.96), Lumen.WALK.get(0), fade * 0.3, fade);
         }
+        for (Lumen.Pop o : Lumen.pops) {
+            if (mc.world.isAir(o.pos())) continue;
+            double f = MathHelper.clamp((time - o.start()) / 8.0, 0, 1), g = 0.22 * Math.sin(f * Math.PI * 1.5) * (1 - f) + 0.004;
+            Vec3d a = Vec3d.of(o.pos());
+            box(a.add(-g, -g, -g), a.add(1 + g, 1 + g, 1 + g), Lumen.PLACE.get(0), 0.3 * (1 - f), 1 - f);
+        }
+        if (Lumen.RAIN.on && Lumen.RAIN.get(2) == 1 && (Lumen.RAIN.get(3) == 1 || mc.world.getRainGradient(1f) > 0.2f)) {
+            int px = p.getBlockX(), pz = p.getBlockZ();
+            for (int x = px - 10; x <= px + 10; x++) for (int z = pz - 10; z <= pz + 10; z++) {
+                if (Math.floorMod(x * 73428767 ^ z * 912931, 29) != 0) continue;
+                Vec3d o = new Vec3d(x + 0.5, mc.world.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING, x, z) + 0.012, z + 0.5);
+                band(o, X, Z, 0, 0.55, argb(Lumen.RAIN.get(0), 0.3), argb(Lumen.RAIN.get(0), 0.22));
+                band(o, X, Z, 0.55, 0.75, argb(Lumen.RAIN.get(0), 0.22), argb(Lumen.RAIN.get(0), 0));
+            }
+        }
         if (Lumen.BLOCK.on && mc.crosshairTarget instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
             Vec3d o = Vec3d.of(hit.getBlockPos());
             double pulse = 0.14 + 0.06 * Math.sin(time * 0.15);
@@ -110,6 +135,36 @@ final class Visuals {
         }
     }
 
+    // Saturn, Jupiter, Earth, Mars, Uranus, Pluto, Moon
+    private static final int[][] SKY = {{0xE3CB8F, 0xC9A86A}, {0xD9B38C, 0x9C6B4A}, {0x2F6FD6, 0x3FA05A}, {0xC1552F, 0x8E3A22},
+            {0x9FE3E8, 0x86CFDB}, {0xCDB9A5, 0x8F7A6B}, {0xD8D8D8, 0x999999}};
+    private static void planet() {
+        int k = Lumen.PLANET.get(0);
+        double r = Lumen.PLANET.get(1), el = Math.toRadians(Lumen.PLANET.get(2)), az = Math.toRadians(Lumen.PLANET.get(3));
+        Vec3d o = cam.add(Math.cos(el) * Math.cos(az) * 180, Math.sin(el) * 180, Math.cos(el) * Math.sin(az) * 180);
+        Vec3d sun = new Vec3d(-0.5, 0.6, 0.6).normalize();
+        for (int i = 0; i < 32; i++) for (int j = 0; j < 48; j++) {
+            double lat = Math.PI * i / 32 - Math.PI / 2, lat2 = Math.PI * (i + 1) / 32 - Math.PI / 2, a = TAU * j / 48, b = TAU * (j + 1) / 48;
+            Vec3d n = sphere((lat + lat2) / 2, (a + b) / 2);
+            if (n.dotProduct(cam.subtract(o.add(n.multiply(r)))) <= 0) continue;
+            double pattern = k == 2 || k >= 5 ? Math.sin(a * 3 + Math.sin(lat * 5) * 2) * Math.cos(lat * 4 + a) : Math.sin(lat * (k == 1 ? 14 : 9));
+            int base = SKY[k][pattern > 0.2 ? 1 : 0];
+            double light = 0.3 + 0.7 * Math.max(0, n.dotProduct(sun));
+            int c = 0xFF000000 | (int) ((base >> 16 & 255) * light) << 16 | (int) ((base >> 8 & 255) * light) << 8 | (int) ((base & 255) * light);
+            quad(o.add(sphere(lat, a).multiply(r)), o.add(sphere(lat, b).multiply(r)), o.add(sphere(lat2, b).multiply(r)), o.add(sphere(lat2, a).multiply(r)), c, c);
+        }
+        if (k == 0 || k == 4) {
+            Vec3d u = new Vec3d(1, 0.25, 0).normalize(), w = new Vec3d(0, 0.35, 1).normalize();
+            for (int i = 0; i < 6; i++) {
+                int c = (i % 2 == 0 ? 0xC0000000 : 0x70000000) | SKY[k][i % 2];
+                band(o, u, w, r * (1.35 + i * 0.13), r * (1.46 + i * 0.13), c, c);
+            }
+        }
+    }
+    private static Vec3d sphere(double lat, double a) {
+        return new Vec3d(Math.cos(lat) * Math.cos(a), Math.sin(lat), Math.cos(lat) * Math.sin(a));
+    }
+
     private static void halo(Vec3d head, double time) {
         int color = Lumen.HALO.get(0);
         double r = Lumen.HALO.get(1) / 100.0;
@@ -121,6 +176,13 @@ final class Visuals {
             v(torus(o, r, b, d), argb(color, shine)); v(torus(o, r, a, d), argb(color, shine));
         }
         glowRing(o, X, Z, r, 0.04, color, 0.45);
+        for (int i = 0; i < 6; i++) {
+            Vec3d q = polar(o, X, Z, r * 1.35, time * 0.06 + TAU * i / 6).add(0, Math.sin(time * 0.15 + i) * 0.06, 0);
+            double sz = 0.025 + 0.012 * Math.sin(time * 0.3 + i * 2);
+            int c = argb(color, 1);
+            quad(q.add(0, sz * 2, 0), q.add(sz, 0, 0), q.add(0, -sz * 2, 0), q.add(-sz, 0, 0), c, c);
+            quad(q.add(0, sz * 2, 0), q.add(0, 0, sz), q.add(0, -sz * 2, 0), q.add(0, 0, -sz), c, c);
+        }
     }
     private static Vec3d torus(Vec3d o, double r, double a, double c) {
         double tube = 0.028, rr = r + Math.cos(c) * tube;
