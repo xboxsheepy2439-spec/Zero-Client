@@ -52,7 +52,7 @@ final class Visuals {
     }
     /** A band between two radii in the plane (u, w), shading from one alpha to the other. */
     private static void band(Vec3d o, Vec3d u, Vec3d w, double r1, double r2, int c1, int c2) {
-        for (int i = 0; (r2 < 0.6 ? 20 : 72); i++) {
+        for (int i = 0; i < (r2 < 0.6 ? 20 : 72); i++) {
             double n = r2 < 0.6 ? 20 : 72, a = TAU * i / n, b = TAU * (i + 1) / n;
             quad(polar(o, u, w, r1, a), polar(o, u, w, r1, b), polar(o, u, w, r2, b), polar(o, u, w, r2, a), c1, c2);
         }
