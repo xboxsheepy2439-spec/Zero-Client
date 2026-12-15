@@ -46,7 +46,7 @@ public class Lumen implements ClientModInitializer {
 
     static final Module HALO = new Module("Halo", color(1), s("Radius %", 20, 80, 40), s("Height %", 0, 80, 35));
     static final Module WINGS = new Module("Wings", color(0), s("Size %", 50, 200, 100), s("Flap speed", 0, 10, 4));
-    static final Module HAT = new Module("China Hat", color(2), s("Radius %", 30, 150, 70), s("Cone height %", 5, 80, 30), s("Rings", 2, 8, 5), s("Spin", 0, 10, 2));
+    static final Module HAT = new Module("China Hat", color(2), s("Radius %", 30, 150, 70), s("Cone height %", 5, 80, 30), s("Rings", 2, 8, 5), s("Spin", 0, 10, 2), s("Opacity %", 10, 100, 60));
     static final Module JUMP = new Module("Jump Rings", color(0), s("Size %", 50, 300, 130));
     static final Module WALK = new Module("Walk Tiles", color(5), s("Fade ticks", 5, 60, 25));
     static final Module BLOCK = new Module("Block Highlight", color(0));
@@ -57,7 +57,7 @@ public class Lumen implements ClientModInitializer {
     static final Module KEYS = new Module("Key Sounds", s("Clicky / Clacky / Quiet", 0, 2, 0));
     static final Module[] ALL = {HALO, WINGS, HAT, JUMP, WALK, BLOCK, HIT, KILL, VIEW, WIND, KEYS};
 
-    record Ring(double x, double y, double z, int color, double size, long start) {}
+    record Ring(double x, double y, double z, int color, double size, long start, boolean facing) {}
     record Tile(BlockPos pos, long until) {}
     record Blade(double x, double y, double z, long start) {}
     static final List<Ring> rings = new ArrayList<>();
@@ -67,6 +67,7 @@ public class Lumen implements ClientModInitializer {
 
     @Override public void onInitializeClient() {
         load();
+        Visuals.register();
         KeyBinding open = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.lumen.menu", InputUtil.Type.KEYSYM,
                 GLFW.GLFW_KEY_RIGHT_SHIFT, KeyBinding.Category.create(Identifier.of("lumen", "main"))));
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
@@ -76,7 +77,7 @@ public class Lumen implements ClientModInitializer {
         AttackEntityCallback.EVENT.register((p, w, hand, e, hr) -> {
             if (w.isClient() && e instanceof LivingEntity le) {
                 target = le; targetUntil = ticks + 100;
-                if (HIT.on) rings.add(new Ring(e.getX(), e.getY() + e.getHeight() / 2, e.getZ(), HIT.get(0), HIT.get(1) / 100.0, ticks));
+                if (HIT.on) rings.add(new Ring(e.getX(), e.getY() + e.getHeight() / 2, e.getZ(), HIT.get(0), HIT.get(1) / 100.0, ticks, true));
             }
             return ActionResult.PASS;
         });
@@ -103,50 +104,15 @@ public class Lumen implements ClientModInitializer {
         ticks++;
         ClientPlayerEntity p = mc.player;
         double x = p.getX(), y = p.getY(), z = p.getZ(), top = y + p.getHeight();
-        if (!mc.options.getPerspective().isFirstPerson() && ticks % 2 == 0) {
-            if (HALO.on) circle(mc, dust(HALO.get(0), 0.5f), x, top + HALO.get(2) / 100.0, z, HALO.get(1) / 100.0, 28, ticks * 0.05);
-            if (HAT.on) {
-                int n = HAT.get(3);
-                for (int i = 0; i <= n; i++) {
-                    double f = (double) i / n;
-                    circle(mc, dust(HAT.get(0), 0.45f), x, top + HAT.get(2) / 100.0 * (1 - f), z,
-                            HAT.get(1) / 100.0 * f, 1 + i * 6, ticks * HAT.get(4) * 0.02);
-                }
-            }
-            if (WINGS.on) {
-                double yaw = Math.toRadians(p.bodyYaw), size = WINGS.get(1) / 100.0;
-                double fx = -Math.sin(yaw), fz = Math.cos(yaw), rx = -fz, rz = fx;
-                double flap = 0.35 + Math.sin(ticks * WINGS.get(2) * 0.05) * 0.25;
-                for (int side = -1; side <= 1; side += 2)
-                    for (int i = 1; i <= 10; i++)
-                        for (int j = 0; j <= 3; j++) {
-                            double f = i / 10.0, out = f * size * Math.cos(flap), back = 0.25 + f * size * Math.sin(flap);
-                            double up = 1.2 + Math.sin(f * Math.PI) * 0.5 * size - j * 0.22 * (1 - f * 0.5) * size;
-                            dot(mc, dust(WINGS.get(0), 0.45f), x + rx * out * side - fx * back, y + up, z + rz * out * side - fz * back);
-                        }
-            }
-        }
         boolean now = p.isOnGround();
-        if (JUMP.on && grounded && !now && p.getVelocity().y > 0) rings.add(new Ring(x, y + 0.05, z, JUMP.get(0), JUMP.get(1) / 100.0, ticks));
+        if (JUMP.on && grounded && !now && p.getVelocity().y > 0) rings.add(new Ring(x, y + 0.05, z, JUMP.get(0), JUMP.get(1) / 100.0, ticks, false));
         grounded = now;
-        for (Ring r : rings) {
-            double f = (ticks - r.start) / 10.0, ease = 1 - Math.pow(1 - f, 3);
-            circle(mc, dust(r.color, (float) Math.max(0.2, 0.8 * (1 - f))), r.x, r.y, r.z, r.size * ease, 40, 0);
-        }
-        rings.removeIf(r -> ticks - r.start >= 10);
+        rings.removeIf(r -> ticks - r.start >= 12);
         if (WALK.on && now) {
             BlockPos below = BlockPos.ofFloored(x, y - 0.1, z);
             if (tiles.stream().noneMatch(t -> t.pos.equals(below))) tiles.add(new Tile(below, ticks + WALK.get(1)));
         }
         tiles.removeIf(t -> t.until <= ticks);
-        if (ticks % 4 == 0) {
-            if (WALK.on) for (Tile t : tiles) square(mc, dust(WALK.get(0), 0.4f), t.pos.getX(), t.pos.getY() + 1.02, t.pos.getZ());
-            if (BLOCK.on && mc.crosshairTarget instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
-                BlockPos b = hit.getBlockPos();
-                square(mc, dust(BLOCK.get(0), 0.35f), b.getX(), b.getY() + 1.01, b.getZ());
-                square(mc, dust(BLOCK.get(0), 0.35f), b.getX(), b.getY(), b.getZ());
-            }
-        }
         if (target != null && (target.isDead() || ticks > targetUntil)) {
             if (target.isDead() && KILL.on) blades.add(new Blade(target.getX(), target.getY(), target.getZ(), ticks));
             target = null;
@@ -161,17 +127,13 @@ public class Lumen implements ClientModInitializer {
                 for (double w = -0.6; w <= 0.6; w += 0.15) dot(mc, core, b.x + w, tip + 2.3, b.z);
                 if (white) circle(mc, dust(1, 1f), b.x, b.y + 0.1, b.z, 0.5 + age * 0.05, 24, age * 0.1);
             }
-            if (age == 5) rings.add(new Ring(b.x, b.y + 0.1, b.z, white ? 1 : 2, 2, ticks));
+            if (age >= 6 && age < 15) {
+                double f = (age - 5) / 10.0;
+                circle(mc, dust(white ? 1 : 2, (float) Math.max(0.2, 0.8 * (1 - f))), b.x, b.y + 0.1, b.z, 2 * (1 - Math.pow(1 - f, 3)), 40, 0);
+            }
         }
         blades.removeIf(b -> ticks - b.start > 25);
         if (WIND.on && ticks % 100 == 1) p.playSound(SoundEvents.ITEM_ELYTRA_FLYING, WIND.get(0) / 100f, 0.6f);
-    }
-
-    static void square(MinecraftClient mc, ParticleEffect p, double x, double y, double z) {
-        for (double i = 0; i <= 1; i += 0.2) {
-            dot(mc, p, x + i, y, z); dot(mc, p, x + i, y, z + 1);
-            dot(mc, p, x, y, z + i); dot(mc, p, x + 1, y, z + i);
-        }
     }
 
     static Path file() { return FabricLoader.getInstance().getConfigDir().resolve("lumen.json"); }
