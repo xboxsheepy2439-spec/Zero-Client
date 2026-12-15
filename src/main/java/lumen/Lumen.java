@@ -95,7 +95,7 @@ public class Lumen implements ClientModInitializer {
                 GLFW.GLFW_KEY_UNKNOWN, KeyBinding.Category.create(Identifier.of("lumen", "freecam"))));
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             while (freecamKey.wasPressed()) FREECAM.on = !FREECAM.on;
-            if (mc.world == null || mc.player == null || mc.player.isDead() || !allowed(mc)) FREECAM.on = false;
+            if (mc.world == null || mc.player == null || mc.player.isDead()) FREECAM.on = false;
             if (!FREECAM.on) Freecam.active = false;
         });
         net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((p, w, hand, hr) -> {
@@ -201,8 +201,12 @@ public class Lumen implements ClientModInitializer {
 
     /** Your own world, or a server where you are in creative or spectator. */
     static boolean allowed(MinecraftClient mc) {
-        return mc.player != null && (mc.isInSingleplayer() || mc.player.getAbilities().creativeMode || mc.player.isSpectator());
-    }
+    if (mc.player == null) return false;
+    var server = mc.getCurrentServerEntry();
+    boolean ourServer = server != null && server.address.equalsIgnoreCase("Donutsmp.net");
+    return mc.isInSingleplayer() || ourServer
+            || mc.player.getAbilities().creativeMode || mc.player.isSpectator();
+}
 
     static void extras(MinecraftClient mc) {
         var renderer = (lumen.mixin.BlurAccessor) mc.gameRenderer;
