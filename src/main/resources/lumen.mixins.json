@@ -1,0 +1,1 @@
+{"required":true,"package":"lumen.mixin","compatibilityLevel":"JAVA_21","client":["HandMixin"],"injectors":{"defaultRequire":1}}
