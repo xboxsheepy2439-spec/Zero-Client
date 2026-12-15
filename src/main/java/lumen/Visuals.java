@@ -106,6 +106,12 @@ final class Visuals {
                 band(o, X, Z, 0.55, 0.75, argb(Lumen.RAIN.get(0), 0.22), argb(Lumen.RAIN.get(0), 0));
             }
         }
+        for (Lumen.Tile t : Lumen.jumpTiles) {
+            double f = (time - t.until()) / 14.0;
+            if (f < 0 || f > 1) continue;
+            Vec3d a = Vec3d.of(t.pos()).add(0.05, 1.01 + Math.sin(f * Math.PI) * 0.22, 0.05);
+            box(a, a.add(0.9, 0.03, 0.9), Lumen.JTILES.get(0), 0.45 * (1 - f), 1 - f);
+        }
         if (Lumen.BLOCK.on && mc.crosshairTarget instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK) {
             Vec3d o = Vec3d.of(hit.getBlockPos());
             double pulse = 0.14 + 0.06 * Math.sin(time * 0.15);

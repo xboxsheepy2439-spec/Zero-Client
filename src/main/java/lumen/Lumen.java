@@ -62,7 +62,12 @@ public class Lumen implements ClientModInitializer {
     static final Module PLACE = new Module("Place Pop", color(0));
     public static final Module ASPECT = new Module("Aspect Ratio", s("Ratio x100", 100, 250, 133));
     static final Module TITLE = new Module("Clean Title Screen", color(5), s("Background", 0, 2, 0));
-    static final Module[] ALL = {HALO, WINGS, HAT, JUMP, WALK, BLOCK, HIT, KILL, VIEW, WIND, KEYS, PLANET, RAIN, FOG, PLACE, ASPECT, TITLE};
+    static final Module BLUR = new Module("Motion Blur", s("Strength", 1, 5, 2));
+    static final Module JTILES = new Module("Jump Tiles", color(5));
+    static final Module FINDER = new Module("Base Finder (SP)", s("Include base blocks", 0, 1, 1));
+    static final List<Tile> jumpTiles = new ArrayList<>();
+    static final List<BlockPos> found = new ArrayList<>();
+    static final Module[] ALL = {BLUR, JTILES, FINDER, HALO, WINGS, HAT, JUMP, WALK, BLOCK, HIT, KILL, VIEW, WIND, KEYS, PLANET, RAIN, FOG, PLACE, ASPECT, TITLE};
     record Pop(BlockPos pos, long start) {}
     static final List<Pop> pops = new ArrayList<>();
 
@@ -123,6 +128,13 @@ public class Lumen implements ClientModInitializer {
         ClientPlayerEntity p = mc.player;
         double x = p.getX(), y = p.getY(), z = p.getZ(), top = y + p.getHeight();
         boolean now = p.isOnGround();
+        if (JTILES.on && grounded && !now && p.getVelocity().y > 0) {
+            BlockPos c = BlockPos.ofFloored(x, y - 0.1, z);
+            for (int i = -2; i <= 2; i++) for (int j = -2; j <= 2; j++)
+                jumpTiles.add(new Tile(c.add(i, 0, j), ticks + Math.max(Math.abs(i), Math.abs(j)) * 3));
+        }
+        jumpTiles.removeIf(t -> ticks - t.until > 16);
+        extras(mc);
         if (JUMP.on && grounded && !now && p.getVelocity().y > 0) rings.add(new Ring(x, y + 0.05, z, JUMP.get(0), JUMP.get(1) / 100.0, ticks, false));
         grounded = now;
         pops.removeIf(o -> ticks - o.start >= 8);
@@ -139,6 +151,13 @@ public class Lumen implements ClientModInitializer {
         }
         tiles.removeIf(t -> t.until <= ticks);
         if (target != null && (target.isDead() || ticks > targetUntil)) {
+            if (target.isDead() && HIT.on) {
+                double mid = target.getY() + target.getHeight() / 2;
+                for (int i = 0; i < 3; i++) rings.add(new Ring(target.getX(), mid, target.getZ(), HIT.get(0), 1 + i * 0.8, ticks + i * 3, true));
+                for (int i = 0; i < 60; i++)
+                    mc.world.addParticleClient(ParticleTypes.FIREWORK, target.getX(), mid, target.getZ(),
+                            (Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.5);
+            }
             if (target.isDead() && KILL.on) blades.add(new Blade(target.getX(), target.getY(), target.getZ(), ticks));
             target = null;
         }
@@ -160,6 +179,34 @@ public class Lumen implements ClientModInitializer {
         }
         blades.removeIf(b -> ticks - b.start > 25);
         if (WIND.on && ticks % 100 == 1) p.playSound(SoundEvents.ITEM_ELYTRA_FLYING, WIND.get(0) / 100f, 0.6f);
+    }
+
+    static void extras(MinecraftClient mc) {
+        var renderer = (lumen.mixin.BlurAccessor) mc.gameRenderer;
+        Identifier current = renderer.lumen$postId();
+        boolean ours = current != null && current.getNamespace().equals("lumen");
+        if (BLUR.on) {
+            Identifier want = Identifier.of("lumen", "blur" + BLUR.get(0));
+            if (!want.equals(current) && (current == null || ours)) renderer.lumen$setPost(want);
+        } else if (ours) mc.gameRenderer.clearPostProcessor();
+
+        if (!FINDER.on || !mc.isInSingleplayer()) return;
+        if (ticks % 20 == 0) {
+            found.clear();
+            var center = mc.player.getChunkPos();
+            for (int cx = -4; cx <= 4; cx++) for (int cz = -4; cz <= 4; cz++)
+                found.addAll(mc.world.getChunk(center.x + cx, center.z + cz).getBlockEntities().keySet());
+        }
+        for (BlockPos pos : found) {
+            var be = mc.world.getBlockEntity(pos);
+            if (be == null) continue;
+            boolean storage = be instanceof net.minecraft.block.entity.LootableContainerBlockEntity
+                    || be instanceof net.minecraft.block.entity.EnderChestBlockEntity;
+            boolean spawner = be instanceof net.minecraft.block.entity.MobSpawnerBlockEntity;
+            if (!storage && !spawner && FINDER.get(0) == 0) continue;
+            int c = spawner ? 0xFFFF3344 : storage ? 0xFFFFC94D : 0xFF5CF2FF;
+            net.minecraft.world.debug.gizmo.GizmoDrawing.box(pos, net.minecraft.client.render.DrawStyle.stroked(c, 2f)).ignoreOcclusion();
+        }
     }
 
     static Path file() { return FabricLoader.getInstance().getConfigDir().resolve("lumen.json"); }

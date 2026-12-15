@@ -11,12 +11,12 @@ import java.util.HashMap;
 import java.util.Map;
 
 public class MenuScreen extends Screen {
-    private static final String[] TABS = {"Cosmetics", "World", "Combat", "Client"};
+    private static final String[] TABS = {"Cosmetics", "World", "Utility", "Client"};
     private static final Lumen.Module[][] GROUPS = {
-            {Lumen.HALO, Lumen.WINGS, Lumen.HAT},
+            {Lumen.HALO, Lumen.WINGS, Lumen.HAT, Lumen.JTILES},
             {Lumen.PLANET, Lumen.RAIN, Lumen.FOG, Lumen.JUMP, Lumen.WALK, Lumen.BLOCK, Lumen.PLACE, Lumen.WIND},
-            {Lumen.HIT, Lumen.KILL},
-            {Lumen.VIEW, Lumen.ASPECT, Lumen.KEYS, Lumen.TITLE}};
+            {Lumen.HIT, Lumen.KILL, Lumen.FINDER},
+            {Lumen.BLUR, Lumen.VIEW, Lumen.ASPECT, Lumen.KEYS, Lumen.TITLE}};
     private static final String[] PLANETS = {"Saturn", "Jupiter", "Earth", "Mars", "Uranus", "Pluto", "Moon"};
     private static int tab;
     private final long opened = Util.getMeasuringTimeMs();
