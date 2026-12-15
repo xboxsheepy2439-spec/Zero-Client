@@ -64,10 +64,18 @@ public class Lumen implements ClientModInitializer {
     static final Module TITLE = new Module("Clean Title Screen", color(5), s("Background", 0, 2, 0));
     static final Module BLUR = new Module("Motion Blur", s("Strength", 1, 5, 2));
     static final Module JTILES = new Module("Jump Tiles", color(5));
-    static final Module FINDER = new Module("Base Finder (SP)", s("Include base blocks", 0, 1, 1));
+    static final Module FINDER = new Module("Base Finder", s("Storage", 0, 1, 1), s("Spawners", 0, 1, 1), s("Other blocks", 0, 1, 0), s("Tracers", 0, 1, 1), s("Fill %", 0, 80, 25));
+    static final Module TRAIL = new Module("Trail", color(7), s("Length", 5, 60, 25));
+    static final Module TARGET = new Module("Target Ring", color(2));
+    static final Module FIREFLY = new Module("Fireflies", color(1), s("Amount", 20, 200, 80));
+    static final java.util.ArrayDeque<net.minecraft.util.math.Vec3d> trail = new java.util.ArrayDeque<>();
+    record Mark(net.minecraft.util.math.Vec3d pos, int color) {}
+    static final List<Mark> marks = new ArrayList<>();
     static final List<Tile> jumpTiles = new ArrayList<>();
     static final List<BlockPos> found = new ArrayList<>();
-    static final Module[] ALL = {BLUR, JTILES, FINDER, HALO, WINGS, HAT, JUMP, WALK, BLOCK, HIT, KILL, VIEW, WIND, KEYS, PLANET, RAIN, FOG, PLACE, ASPECT, TITLE};
+    public static final Module FREECAM = new Module("Freecam");
+    static KeyBinding freecamKey;
+    static final Module[] ALL = {FREECAM, TRAIL, TARGET, FIREFLY, BLUR, JTILES, FINDER, HALO, WINGS, HAT, JUMP, WALK, BLOCK, HIT, KILL, VIEW, WIND, KEYS, PLANET, RAIN, FOG, PLACE, ASPECT, TITLE};
     record Pop(BlockPos pos, long start) {}
     static final List<Pop> pops = new ArrayList<>();
 
@@ -82,6 +90,14 @@ public class Lumen implements ClientModInitializer {
     @Override public void onInitializeClient() {
         TITLE.on = true;
         load();
+        FREECAM.on = false;
+        freecamKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.lumen.freecam", InputUtil.Type.KEYSYM,
+                GLFW.GLFW_KEY_UNKNOWN, KeyBinding.Category.create(Identifier.of("lumen", "freecam"))));
+        ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            while (freecamKey.wasPressed()) FREECAM.on = !FREECAM.on;
+            if (mc.world == null || mc.player == null || mc.player.isDead() || !allowed(mc)) FREECAM.on = false;
+            if (!FREECAM.on) Freecam.active = false;
+        });
         net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((p, w, hand, hr) -> {
             if (w.isClient() && PLACE.on && p.getStackInHand(hand).getItem() instanceof net.minecraft.item.BlockItem)
                 pops.add(new Pop(hr.getBlockPos().offset(hr.getSide()), ticks));
@@ -134,6 +150,8 @@ public class Lumen implements ClientModInitializer {
                 jumpTiles.add(new Tile(c.add(i, 0, j), ticks + Math.max(Math.abs(i), Math.abs(j)) * 3));
         }
         jumpTiles.removeIf(t -> ticks - t.until > 16);
+        trail.addFirst(new net.minecraft.util.math.Vec3d(x, y, z));
+        while (trail.size() > TRAIL.get(1)) trail.removeLast();
         extras(mc);
         if (JUMP.on && grounded && !now && p.getVelocity().y > 0) rings.add(new Ring(x, y + 0.05, z, JUMP.get(0), JUMP.get(1) / 100.0, ticks, false));
         grounded = now;
@@ -181,6 +199,11 @@ public class Lumen implements ClientModInitializer {
         if (WIND.on && ticks % 100 == 1) p.playSound(SoundEvents.ITEM_ELYTRA_FLYING, WIND.get(0) / 100f, 0.6f);
     }
 
+    /** Your own world, or a server where you are in creative or spectator. */
+    static boolean allowed(MinecraftClient mc) {
+        return mc.player != null && (mc.isInSingleplayer() || mc.player.getAbilities().creativeMode || mc.player.isSpectator());
+    }
+
     static void extras(MinecraftClient mc) {
         var renderer = (lumen.mixin.BlurAccessor) mc.gameRenderer;
         Identifier current = renderer.lumen$postId();
@@ -190,8 +213,9 @@ public class Lumen implements ClientModInitializer {
             if (!want.equals(current) && (current == null || ours)) renderer.lumen$setPost(want);
         } else if (ours) mc.gameRenderer.clearPostProcessor();
 
-        if (!FINDER.on || !mc.isInSingleplayer()) return;
-        if (ticks % 20 == 0) {
+        marks.clear();
+        if (!FINDER.on || !allowed(mc)) { found.clear(); return; }
+        if (ticks % 20 == 0 || found.isEmpty()) {
             found.clear();
             var center = mc.player.getChunkPos();
             for (int cx = -4; cx <= 4; cx++) for (int cz = -4; cz <= 4; cz++)
@@ -203,9 +227,17 @@ public class Lumen implements ClientModInitializer {
             boolean storage = be instanceof net.minecraft.block.entity.LootableContainerBlockEntity
                     || be instanceof net.minecraft.block.entity.EnderChestBlockEntity;
             boolean spawner = be instanceof net.minecraft.block.entity.MobSpawnerBlockEntity;
-            if (!storage && !spawner && FINDER.get(0) == 0) continue;
-            int c = spawner ? 0xFFFF3344 : storage ? 0xFFFFC94D : 0xFF5CF2FF;
-            net.minecraft.world.debug.gizmo.GizmoDrawing.box(pos, net.minecraft.client.render.DrawStyle.stroked(c, 2f)).ignoreOcclusion();
+            if (FINDER.get(storage ? 0 : spawner ? 1 : 2) == 0) continue;
+            int c = spawner ? 0xFF4D6A : storage ? 0xFFC94D : 0x5CF2FF;
+            double in = storage ? 0.0625 : 0, high = storage ? 0.875 : 1;
+            var box = new net.minecraft.util.math.Box(pos.getX() + in, pos.getY(), pos.getZ() + in,
+                    pos.getX() + 1 - in, pos.getY() + high, pos.getZ() + 1 - in);
+            int pulse = (int) (50 + 30 * Math.sin(ticks * 0.2));
+            net.minecraft.world.debug.gizmo.GizmoDrawing.box(box.expand(0.02),
+                    net.minecraft.client.render.DrawStyle.stroked(pulse << 24 | c, 7f)).ignoreOcclusion();
+            net.minecraft.world.debug.gizmo.GizmoDrawing.box(box, net.minecraft.client.render.DrawStyle.filledAndStroked(
+                    0xFF000000 | c, 1.5f, (FINDER.get(4) * 255 / 100) << 24 | c)).ignoreOcclusion();
+            if (FINDER.get(3) == 1) marks.add(new Mark(box.getCenter(), c));
         }
     }
 

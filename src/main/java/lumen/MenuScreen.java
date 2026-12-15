@@ -13,9 +13,9 @@ import java.util.Map;
 public class MenuScreen extends Screen {
     private static final String[] TABS = {"Cosmetics", "World", "Utility", "Client"};
     private static final Lumen.Module[][] GROUPS = {
-            {Lumen.HALO, Lumen.WINGS, Lumen.HAT, Lumen.JTILES},
+            {Lumen.HALO, Lumen.WINGS, Lumen.HAT, Lumen.JTILES, Lumen.TRAIL, Lumen.FIREFLY},
             {Lumen.PLANET, Lumen.RAIN, Lumen.FOG, Lumen.JUMP, Lumen.WALK, Lumen.BLOCK, Lumen.PLACE, Lumen.WIND},
-            {Lumen.HIT, Lumen.KILL, Lumen.FINDER},
+            {Lumen.HIT, Lumen.KILL, Lumen.FINDER, Lumen.TARGET, Lumen.FREECAM},
             {Lumen.BLUR, Lumen.VIEW, Lumen.ASPECT, Lumen.KEYS, Lumen.TITLE}};
     private static final String[] PLANETS = {"Saturn", "Jupiter", "Earth", "Mars", "Uranus", "Pluto", "Moon"};
     private static int tab;
@@ -23,6 +23,7 @@ public class MenuScreen extends Screen {
     private final Map<Object, Float> anim = new HashMap<>();
     private Lumen.Module selected = GROUPS[tab][0];
     private Lumen.Setting dragging;
+    private boolean binding;
     private long clickTime; private int clickX, clickY;
 
     MenuScreen() { super(Text.literal("Lumen")); }
@@ -80,6 +81,13 @@ public class MenuScreen extends Screen {
             round(c, x + 238, ry + 21, Math.max(4, fill), 4, 2, accent);
             round(c, x + 234 + fill, ry + 19, 8, 8, 4, 0xFFFFFFFF);
         }
+        if (selected == Lumen.FREECAM) {
+            round(c, x + 238, y + 38, 126, 20, 6, binding ? 0x60FFFFFF : 0x28FFFFFF);
+            String key = binding ? "Press any key..." : "Key: " + Lumen.freecamKey.getBoundKeyLocalizedText().getString();
+            c.drawTextWithShadow(textRenderer, key, x + 244, y + 44, 0xFFFFFFFF);
+            c.drawTextWithShadow(textRenderer, "Scroll = speed", x + 238, y + 68, 0xFF8A8F9C);
+            c.drawTextWithShadow(textRenderer, "Creative on servers", x + 238, y + 80, 0xFF8A8F9C);
+        }
         float k = (Util.getMeasuringTimeMs() - clickTime) / 300f;
         if (k < 1) {
             int r = 3 + (int) (k * 14);
@@ -87,6 +95,12 @@ public class MenuScreen extends Screen {
         }
     }
 
+    private void bind(net.minecraft.client.util.InputUtil.Key key) {
+        Lumen.freecamKey.setBoundKey(key);
+        net.minecraft.client.option.KeyBinding.updateKeysByCode();
+        client.options.write();
+        binding = false;
+    }
     private void slide(double mx) {
         double f = Math.max(0, Math.min(1, (mx - left() - 238) / 126.0));
         dragging.val = dragging.min + (int) Math.round(f * (dragging.max - dragging.min));
@@ -94,7 +108,9 @@ public class MenuScreen extends Screen {
     @Override public boolean mouseClicked(Click click, boolean doubled) {
         double mx = click.x(), my = click.y();
         clickTime = Util.getMeasuringTimeMs(); clickX = (int) mx; clickY = (int) my;
+        if (binding) { bind(net.minecraft.client.util.InputUtil.Type.MOUSE.createFromCode(click.button())); return true; }
         int x = left(), y = top();
+        if (selected == Lumen.FREECAM && mx >= x + 238 && mx < x + 364 && my >= y + 38 && my < y + 58) { binding = true; return true; }
         for (int i = 0; i < TABS.length; i++)
             if (mx >= x + 8 && mx < x + 80 && my >= y + 34 + i * 24 && my < y + 54 + i * 24) { tab = i; selected = GROUPS[i][0]; anim.keySet().removeIf(o -> o != "tab"); return true; }
         for (int i = 0; i < GROUPS[tab].length; i++)
@@ -115,6 +131,11 @@ public class MenuScreen extends Screen {
     }
     @Override public boolean mouseReleased(Click click) { dragging = null; return super.mouseReleased(click); }
     @Override public boolean keyPressed(KeyInput input) {
+        if (binding) {
+            bind(input.key() == GLFW.GLFW_KEY_ESCAPE ? net.minecraft.client.util.InputUtil.UNKNOWN_KEY
+                    : net.minecraft.client.util.InputUtil.fromKeyCode(input));
+            return true;
+        }
         if (input.key() == GLFW.GLFW_KEY_RIGHT_SHIFT) { close(); return true; }
         return super.keyPressed(input);
     }

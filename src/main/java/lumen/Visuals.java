@@ -17,7 +17,38 @@ final class Visuals {
     private static Vec3d cam;
     private static final double TAU = Math.PI * 2;
 
+    /** Tracers are drawn on the HUD each frame, so they stay smooth and show through walls. */
+    private static void tracers(net.minecraft.client.gui.DrawContext c) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        if (cam == null || mc.player == null || !Lumen.FINDER.on) return;
+        var camera = mc.gameRenderer.getCamera();
+        var proj = mc.gameRenderer.getBasicProjectionMatrix(mc.options.getFov().getValue());
+        var inverse = new org.joml.Quaternionf(camera.getRotation()).conjugate();
+        float cx = c.getScaledWindowWidth() / 2f, cy = c.getScaledWindowHeight() / 2f;
+        for (Lumen.Mark m : Lumen.marks) {
+            var v = new org.joml.Vector3f((float) (m.pos().x - cam.x), (float) (m.pos().y - cam.y), (float) (m.pos().z - cam.z)).rotate(inverse);
+            float depth = Math.max(0.05f, Math.abs(v.z));
+            float dx = v.x * proj.m00() / depth * cx, dy = -v.y * proj.m11() / depth * cy;
+            if (v.z > 0) { float push = 4000f / Math.max(1f, (float) Math.hypot(dx, dy)); dx *= push; dy *= push; }
+            c.getMatrices().pushMatrix();
+            c.getMatrices().translate(cx, cy);
+            c.getMatrices().rotate((float) Math.atan2(dy, dx));
+            int length = (int) Math.min(3000, Math.hypot(dx, dy));
+            c.fill(6, -1, length, 1, 0x30000000 | m.color());
+            c.fill(6, 0, length, 1, 0xE0000000 | m.color());
+            c.getMatrices().popMatrix();
+        }
+    }
+
+    private static void diamond(Vec3d q, double size, int c) {
+        Vec3d n = cam.subtract(q).normalize(), u = n.crossProduct(new Vec3d(0, 1, 0)).normalize().multiply(size);
+        Vec3d w = u.crossProduct(n);
+        quad(q.add(w), q.add(u), q.subtract(w), q.subtract(u), c, c);
+    }
+
     static void register() {
+        net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.addLast(
+                net.minecraft.util.Identifier.of("lumen", "tracers"), (context, counter) -> tracers(context));
         WorldRenderEvents.BEFORE_DEBUG_RENDER.register(ctx -> {
             MinecraftClient mc = MinecraftClient.getInstance();
             if (mc.player == null || ctx.matrices() == null || ctx.consumers() == null) return;
@@ -68,12 +99,39 @@ final class Visuals {
     private static void draw(MinecraftClient mc, float delta) {
         ClientPlayerEntity p = mc.player;
         double time = Lumen.ticks + delta;
-        if (!mc.options.getPerspective().isFirstPerson() && !p.isInvisible()) {
+        if ((!mc.options.getPerspective().isFirstPerson() || Freecam.active) && !p.isInvisible()) {
             Vec3d feet = p.getLerpedPos(delta);
             Vec3d head = feet.add(0, p.getHeight(), 0);
             if (Lumen.HALO.on) halo(head, time);
             if (Lumen.HAT.on) hat(head, time);
             if (Lumen.WINGS.on) wings(feet, Math.toRadians(MathHelper.lerpAngleDegrees(delta, p.lastBodyYaw, p.bodyYaw)), time);
+        }
+        if (Lumen.TRAIL.on && (!mc.options.getPerspective().isFirstPerson() || Freecam.active)) {
+            Vec3d last = p.getLerpedPos(delta);
+            int i = 0, size = Lumen.trail.size();
+            for (Vec3d next : Lumen.trail) {
+                if (i++ == 0) continue;
+                double a1 = 0.65 * (1 - (i - 1.0) / size), a2 = 0.65 * (1 - (double) i / size);
+                quad(last.add(0, 0.15, 0), last.add(0, 1.1, 0), next.add(0, 1.1, 0), next.add(0, 0.15, 0),
+                        argb(Lumen.TRAIL.get(0), a1), argb(Lumen.TRAIL.get(0), a2));
+                last = next;
+            }
+        }
+        if (Lumen.TARGET.on && Lumen.target != null && !Lumen.target.isDead()) {
+            var t = Lumen.target;
+            Vec3d base = t.getLerpedPos(delta);
+            double r = t.getWidth() * 0.9, h = t.getHeight() * (0.5 + 0.5 * Math.sin(time * 0.15));
+            glowRing(base.add(0, h, 0), X, Z, r, 0.035, Lumen.TARGET.get(0), 1);
+            for (int i = 0; i < 3; i++)
+                diamond(polar(base.add(0, t.getHeight() + 0.35, 0), X, Z, 0.35, time * 0.12 + TAU * i / 3), 0.09, argb(Lumen.TARGET.get(0), 0.95));
+        }
+        if (Lumen.FIREFLY.on) for (int i = 0; i < Lumen.FIREFLY.get(1); i++) {
+            double px = i * 7.31 + Math.sin(time * 0.02 + i) * 1.5, py = i * 3.77 + Math.sin(time * 0.03 + i * 2) * 0.8,
+                    pz = i * 11.93 + Math.cos(time * 0.017 + i) * 1.5;
+            Vec3d q = cam.add(wrap(px - cam.x, 28), wrap(py - cam.y, 14), wrap(pz - cam.z, 28));
+            double glowing = 0.4 + 0.6 * Math.abs(Math.sin(time * 0.07 + i * 1.7));
+            diamond(q, 0.035, argb(Lumen.FIREFLY.get(0), glowing));
+            diamond(q, 0.11, argb(Lumen.FIREFLY.get(0), glowing * 0.2));
         }
         for (Lumen.Ring r : Lumen.rings) {
             double f = MathHelper.clamp((time - r.start()) / 12.0, 0, 1), ease = 1 - Math.pow(1 - f, 3);
@@ -117,6 +175,10 @@ final class Visuals {
             double pulse = 0.14 + 0.06 * Math.sin(time * 0.15);
             box(o.add(-0.003, -0.003, -0.003), o.add(1.003, 1.003, 1.003), Lumen.BLOCK.get(0), pulse, 0.95);
         }
+    }
+
+    private static double wrap(double v, double span) {
+        return v - span * Math.floor(v / span) - span / 2;
     }
 
     private static void cuboid(Vec3d a, Vec3d b, int c) {
